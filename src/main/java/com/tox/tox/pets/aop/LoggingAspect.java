@@ -19,7 +19,8 @@ public class LoggingAspect {
 
     private static final Logger logger = LoggerFactory.getLogger(LoggingAspect.class);
 
-    @Pointcut("within(com.tox.tox.pets.controller..*)")
+    // 登录及改密请求包含密码，登录响应包含会话令牌。
+    @Pointcut("within(com.tox.tox.pets.controller..*) && !within(com.tox.tox.pets.controller.AuthController)")
     public void controller() {
     }
 

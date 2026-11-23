@@ -55,3 +55,8 @@ replay_pid*
 .project
 .wtpmodules.xml
 /.factorypath
+
+# 本地凭证
+.env
+.env.*
+!.env.example
