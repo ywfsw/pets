@@ -3,7 +3,6 @@ package com.tox.tox.pets.scheduler;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
@@ -18,10 +17,9 @@ public class DatabaseKeepAliveScheduler {
     private JdbcTemplate jdbcTemplate;
 
     /**
-     * 每 3 分钟执行一次数据库查询，防止 Neon 休眠
-     * Neon 免费套餐闲置 5 分钟后会自动休眠
+     * 执行一次数据库保活查询。定时触发已停用。
      */
-    @Scheduled(fixedRate = 3 * 60 * 1000)
+    // @Scheduled(fixedRate = 3 * 60 * 1000)
     public void keepDatabaseAlive() {
         try {
             // 执行一个轻量级查询来保持数据库连接活跃

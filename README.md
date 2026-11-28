@@ -166,6 +166,7 @@ cd pets
 - 将 `.env.example` 复制为项目根目录的 `.env`，填入 PostgreSQL、Redis 和 R2 配置。从项目根目录启动时，应用和代码生成器会读取该文件。系统环境变量优先。
 - 图片上传需要 R2 Bucket、仅限该 Bucket 的对象读写凭证和用于读取图片的 HTTPS 自定义域名 `R2_PUBLIC_URL`。Bucket 的 CORS 允许前端域名发起 `PUT`，并允许 `Content-Type`、`Cache-Control` 请求头。在 Cloudflare 的站点区域启用 Images 的 URL 转换功能，用于头像和相册缩略图。
 - Render 部署使用服务的 Environment 配置同名变量。数据库地址使用 PostgreSQL JDBC 格式。
+- 启动应用前先完成数据库结构迁移。应用默认跳过 `schema.sql`；对已有基础表的开发数据库，可临时设置 `SPRING_SQL_INIT_MODE=always` 执行脚本。
 - 需要在空数据库初始化管理员时，临时设置 `ADMIN_BOOTSTRAP_PASSWORD`。此变量只用于首次创建账号，已有账号的密码由账号管理流程修改。
 
 ### 3. 构建项目
