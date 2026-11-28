@@ -165,6 +165,7 @@ cd pets
 - **Redis**: 确保 Redis 服务可用。
 - 将 `.env.example` 复制为项目根目录的 `.env`，填入 PostgreSQL、Redis 和 Cloudinary 配置。从项目根目录启动时，应用和代码生成器会读取该文件。系统环境变量优先。
 - Render 部署使用服务的 Environment 配置同名变量。数据库地址使用 PostgreSQL JDBC 格式。
+- 启动应用前先完成数据库结构迁移。应用默认跳过 `schema.sql`；对已有基础表的开发数据库，可临时设置 `SPRING_SQL_INIT_MODE=always` 执行脚本。
 - 需要在空数据库初始化管理员时，临时设置 `ADMIN_BOOTSTRAP_PASSWORD`。此变量只用于首次创建账号，已有账号的密码由账号管理流程修改。
 
 ### 3. 构建项目
