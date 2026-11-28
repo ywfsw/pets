@@ -1,38 +1,42 @@
 package com.tox.tox.pets.controller;
 
-import com.tox.tox.pets.service.CloudinaryService;
+import cn.dev33.satoken.stp.StpUtil;
+import com.tox.tox.pets.exception.BusinessException;
+import com.tox.tox.pets.model.dto.ImageUploadRequest;
+import com.tox.tox.pets.model.dto.ImageUploadTicket;
+import com.tox.tox.pets.service.R2ImageUploadService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 媒体/文件上传接口
  */
 @RestController
-@RequestMapping("/api")
+@RequestMapping("/api/media")
 @Tag(name = "媒体管理", description = "文件上传相关接口")
 public class MediaController {
 
-    private final CloudinaryService cloudinaryService;
+    private final R2ImageUploadService imageUploadService;
 
-    @Autowired
-    public MediaController(CloudinaryService cloudinaryService) {
-        this.cloudinaryService = cloudinaryService;
+    public MediaController(R2ImageUploadService imageUploadService) {
+        this.imageUploadService = imageUploadService;
     }
 
     /**
-     * API: 获取 Cloudinary 安全上传签名
-     * (❗ 更改为 POST, 接收前端的动态参数)
+     * 为已登录用户签发短期有效的图片直传链接。
      */
-    @PostMapping("/media/upload-signature")
-    @Operation(summary = "获取上传签名", description = "获取Cloudinary安全上传签名")
-    public ResponseEntity<Map<String, String>> getUploadSignature(@RequestBody Map<String, Object> widgetParams) {
-        // (调用 Service 生成签名，传入前端的动态参数)
-        Map<String, String> signature = cloudinaryService.getUploadSignature(widgetParams);
-        return ResponseEntity.ok(signature);
+    @PostMapping("/upload-ticket")
+    @Operation(summary = "获取图片直传链接", description = "登录后签发 R2 图片上传链接")
+    public ResponseEntity<ImageUploadTicket> createUploadTicket(@RequestBody ImageUploadRequest request) {
+        if (!StpUtil.isLogin()) {
+            throw new BusinessException(401, "请先登录后再上传图片");
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(imageUploadService.createTicket(request));
     }
 }

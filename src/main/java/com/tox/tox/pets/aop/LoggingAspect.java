@@ -19,8 +19,10 @@ public class LoggingAspect {
 
     private static final Logger logger = LoggerFactory.getLogger(LoggingAspect.class);
 
-    // 登录及改密请求包含密码，登录响应包含会话令牌。
-    @Pointcut("within(com.tox.tox.pets.controller..*) && !within(com.tox.tox.pets.controller.AuthController)")
+    // 认证请求和响应包含敏感信息，媒体接口返回短期有效的上传凭证。
+    @Pointcut("within(com.tox.tox.pets.controller..*)"
+            + " && !within(com.tox.tox.pets.controller.AuthController)"
+            + " && !within(com.tox.tox.pets.controller.MediaController)")
     public void controller() {
     }
 
