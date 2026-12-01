@@ -1,99 +1,66 @@
-// (LikingService.java)
 package com.tox.tox.pets.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tox.tox.pets.exception.BusinessException;
+import com.tox.tox.pets.mapper.PetsMapper;
 import com.tox.tox.pets.model.Pets;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
+import com.tox.tox.pets.model.dto.PetLeaderboardDTO;
+import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 点赞功能 Service, 使用 Redis
- * 遵循 Rule 3.1: 健壮的、生产级的代码
+ * 点赞和排行榜服务。
  */
 @Service
-@Slf4j
+@RequiredArgsConstructor
 public class LikingService {
 
-    private final StringRedisTemplate redisTemplate;
-    private IPetsService petsService; // 改为非 final
-    private final ObjectMapper objectMapper;
-
     private static final String PETS_LEADERBOARD_KEY = "pets:leaderboard";
+    private static final String LIKE_COUNT_PREFIX = "pet:like:count:";
+    private static final int LEADERBOARD_BATCH_SIZE = 100;
+    private static final RedisScript<Long> RECORD_LIKE = RedisScript.of("""
+            local count = redis.call('INCR', KEYS[1])
+            redis.call('ZADD', KEYS[2], count, ARGV[1])
+            return count
+            """, Long.class);
 
-    // 构造函数中移除 IPetsService
-    @Autowired
-    public LikingService(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
-        this.redisTemplate = redisTemplate;
-        this.objectMapper = objectMapper;
-    }
+    private final StringRedisTemplate redisTemplate;
+    private final ObjectMapper objectMapper;
+    private final PetsMapper petsMapper;
 
-    // 使用 Setter 注入
-    @Autowired
-    public void setPetsService(@Lazy IPetsService petsService) {
-        this.petsService = petsService;
-    }
-
-    // 用于序列化到 Redis 的内部 DTO
-    @Data
-    @AllArgsConstructor
-    private static class PetLeaderboardMember {
-        private Long petId;
-        private String name;
-        private String profileImageUrl;
-    }
-
+    @Transactional
     public void likePet(Long petId) {
         if (petId == null) {
             throw new IllegalArgumentException("Pet ID 不能为空");
         }
 
-        String likeCountKey = "pet:like:count:" + petId;
-        Long newCount = redisTemplate.opsForValue().increment(likeCountKey);
-
-        if (newCount != null) {
-            // 1. 获取宠物详细信息
-            Pets pet = petsService.getById(petId);
-            if (pet == null) {
-                log.warn("点赞的宠物不存在, Pet ID: {}", petId);
-                return;
-            }
-
-            // 2. 准备要存入 ZSET 的新成员 (JSON 格式)
-            PetLeaderboardMember member = new PetLeaderboardMember(pet.getId(), pet.getName(), pet.getProfileImageUrl());
-            try {
-                String memberJson = objectMapper.writeValueAsString(member);
-
-                // 3. (重要) 移除旧格式的成员 (只包含 petId 的字符串)
-                // 这一步是为了数据迁移, 从旧格式过渡到新格式
-                // 在稳定运行后, 这行代码可以被移除
-                redisTemplate.opsForZSet().remove(PETS_LEADERBOARD_KEY, petId.toString());
-
-                // 4. 将新格式的成员 (JSON) 添加到 ZSET
-                redisTemplate.opsForZSet().add(PETS_LEADERBOARD_KEY, memberJson, newCount);
-
-            } catch (JsonProcessingException e) {
-                log.error("序列化 PetLeaderboardMember 失败, Pet ID: {}", petId, e);
-            }
+        // 持有宠物行锁直到 Redis 写入完成，避免删除和点赞交错后留下孤儿记录。
+        if (petsMapper.selectIdForUpdate(petId) == null) {
+            throw new BusinessException(404, "宠物不存在");
         }
+
+        redisTemplate.execute(RECORD_LIKE, List.of(LIKE_COUNT_PREFIX + petId, PETS_LEADERBOARD_KEY), petId.toString());
     }
 
     public long getPetLikeCount(Long petId) {
         if (petId == null) return 0;
-        String likeCountKey = "pet:like:count:" + petId;
+        String likeCountKey = LIKE_COUNT_PREFIX + petId;
         String countStr = redisTemplate.opsForValue().get(likeCountKey);
         if (countStr == null) {
             return 0;
@@ -111,7 +78,7 @@ public class LikingService {
         }
 
         List<String> keys = petIds.stream()
-                .map(id -> "pet:like:count:" + id)
+                .map(id -> LIKE_COUNT_PREFIX + id)
                 .collect(Collectors.toList());
 
         List<String> countStrings = redisTemplate.opsForValue().multiGet(keys);
@@ -139,42 +106,76 @@ public class LikingService {
     }
 
     /**
-     * 删除宠物时清理其点赞数据（Redis like count + leaderboard 条目）
+     * 删除该宠物的点赞计数和所有新旧格式的排行成员。
      */
     public void removePetLikes(Long petId) {
-        if (petId == null) return;
-
-        // 1. 删除 like count key
-        String likeCountKey = "pet:like:count:" + petId;
-        redisTemplate.delete(likeCountKey);
-
-        // 2. 从 leaderboard ZSET 中移除该宠物的条目
-        Set<String> allMembers = redisTemplate.opsForZSet().range(PETS_LEADERBOARD_KEY, 0, -1);
-        if (allMembers == null || allMembers.isEmpty()) return;
-
-        for (String memberJson : allMembers) {
-            try {
-                Map<?, ?> map = objectMapper.readValue(memberJson, Map.class);
-                Object id = map.get("petId");
-                if (id != null && Long.valueOf(id.toString()).equals(petId)) {
-                    redisTemplate.opsForZSet().remove(PETS_LEADERBOARD_KEY, memberJson);
-                    log.info("已从排行榜移除宠物点赞数据, Pet ID: {}", petId);
-                    break;
-                }
-            } catch (Exception e) {
-                log.warn("解析排行榜成员失败, 跳过: {}", memberJson, e);
+        ZSetOperations<String, String> leaderboard = redisTemplate.opsForZSet();
+        Set<String> members = leaderboard.range(PETS_LEADERBOARD_KEY, 0, -1);
+        if (members != null) {
+            Object[] matches = members.stream()
+                    .filter(member -> petId.equals(getMemberPetId(member)))
+                    .toArray();
+            if (matches.length > 0) {
+                leaderboard.remove(PETS_LEADERBOARD_KEY, matches);
             }
         }
+        redisTemplate.delete(LIKE_COUNT_PREFIX + petId);
     }
 
-    public List<ZSetOperations.TypedTuple<String>> getLeaderboard(int topN) {
-        Set<ZSetOperations.TypedTuple<String>> range = redisTemplate.opsForZSet()
-                .reverseRangeWithScores(PETS_LEADERBOARD_KEY, 0, topN - 1);
+    public List<PetLeaderboardDTO> getLeaderboard(int topN) {
+        List<PetLeaderboardDTO> ranking = new ArrayList<>();
+        Set<Long> seenPetIds = new HashSet<>();
+        for (long start = 0; ranking.size() < topN; start += LEADERBOARD_BATCH_SIZE) {
+            Set<ZSetOperations.TypedTuple<String>> batch = redisTemplate.opsForZSet().reverseRangeWithScores(
+                    PETS_LEADERBOARD_KEY, start, start + LEADERBOARD_BATCH_SIZE - 1);
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
 
-        if (range == null) {
-            return Collections.emptyList();
+            Map<Long, Double> scores = new LinkedHashMap<>();
+            for (ZSetOperations.TypedTuple<String> member : batch) {
+                Long petId = getMemberPetId(member.getValue());
+                if (petId != null && member.getScore() != null && seenPetIds.add(petId)) {
+                    scores.put(petId, member.getScore());
+                }
+            }
+            if (!scores.isEmpty()) {
+                Map<Long, Pets> pets = petsMapper.selectBatchIds(scores.keySet()).stream()
+                        .collect(Collectors.toMap(Pets::getId, pet -> pet));
+                for (Map.Entry<Long, Double> entry : scores.entrySet()) {
+                    Pets pet = pets.get(entry.getKey());
+                    if (pet != null) {
+                        ranking.add(new PetLeaderboardDTO(ranking.size() + 1, pet.getId(), pet.getName(),
+                                pet.getProfileImageUrl(), entry.getValue().longValue()));
+                        if (ranking.size() == topN) {
+                            return ranking;
+                        }
+                    }
+                }
+            }
+            if (batch.size() < LEADERBOARD_BATCH_SIZE) {
+                break;
+            }
         }
+        return ranking;
+    }
 
-        return range.stream().collect(Collectors.toList());
+    private Long getMemberPetId(String member) {
+        if (member == null) {
+            return null;
+        }
+        try {
+            JsonNode value = objectMapper.readTree(member);
+            if (value == null) {
+                return null;
+            }
+            JsonNode id = value.isObject() ? value.path("petId") : value;
+            if (id.isIntegralNumber() && id.canConvertToLong()) {
+                return id.longValue();
+            }
+            return id.isTextual() ? Long.valueOf(id.textValue()) : null;
+        } catch (JsonProcessingException | NumberFormatException ignored) {
+            return null;
+        }
     }
 }

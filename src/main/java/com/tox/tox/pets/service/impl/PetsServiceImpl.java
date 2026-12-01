@@ -20,6 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.Serializable;
 import java.time.LocalDate;
@@ -27,17 +29,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 
 import com.tox.tox.pets.model.dto.PetLeaderboardDTO;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ZSetOperations;
 
 import java.time.OffsetDateTime;
-import java.util.Collections;
 
 
 /**
@@ -188,42 +187,7 @@ public class PetsServiceImpl extends ServiceImpl<PetsMapper, Pets> implements IP
 
     @Override
     public List<PetLeaderboardDTO> getLeaderboard(int topN) {
-        // 1. (Redis) 从 LikingService 获取排行榜 (成员是 JSON, 分数是点赞数)
-        List<ZSetOperations.TypedTuple<String>> leaderboardFromRedis = likingService.getLeaderboard(topN);
-
-        if (leaderboardFromRedis.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        // 2. (Java) 解析 JSON 并组装成 DTO, 不再查询数据库
-        return IntStream.range(0, leaderboardFromRedis.size())
-                .mapToObj(i -> {
-                    ZSetOperations.TypedTuple<String> tuple = leaderboardFromRedis.get(i);
-                    String memberJson = tuple.getValue();
-                    Double likeCount = tuple.getScore();
-
-                    if (memberJson == null || likeCount == null) {
-                        return null;
-                    }
-
-                    try {
-                        // 将 JSON 字符串反序列化为 Map
-                        Map<String, Object> member = objectMapper.readValue(memberJson, Map.class);
-
-                        return new PetLeaderboardDTO(
-                                i + 1, // Rank
-                                ((Number) member.get("petId")).longValue(),
-                                (String) member.get("name"),
-                                (String) member.get("profileImageUrl"),
-                                likeCount.longValue()
-                        );
-                    } catch (Exception e) {
-                        log.error("反序列化排行榜成员失败: {}", memberJson, e);
-                        return null; // 忽略解析失败的数据
-                    }
-                })
-                .filter(dto -> dto != null)
-                .collect(Collectors.toList());
+        return likingService.getLeaderboard(topN);
     }
 
     @Override
@@ -946,7 +910,22 @@ public class PetsServiceImpl extends ServiceImpl<PetsMapper, Pets> implements IP
     @Override
     @CacheEvict(value = {"pets_page", "pets_list", "pets_by_id", "pets_leaderboard", "pets_detail_by_id", "pets_by_species"}, allEntries = true)
     public boolean removeById(Serializable id) {
-        return super.removeById(id);
+        boolean deleted = super.removeById(id);
+        if (id != null) {
+            Long petId = Long.valueOf(id.toString());
+            // 即使宠物已删除，也允许重试 Redis 清理。
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        likingService.removePetLikes(petId);
+                    }
+                });
+            } else {
+                likingService.removePetLikes(petId);
+            }
+        }
+        return deleted;
     }
 
     @Override
