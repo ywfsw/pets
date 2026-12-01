@@ -7,6 +7,7 @@ import com.tox.tox.pets.model.dto.ImageUploadTicket;
 import com.tox.tox.pets.service.R2ImageUploadService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,7 +25,7 @@ public class MediaController {
 
     private final R2ImageUploadService imageUploadService;
 
-    public MediaController(R2ImageUploadService imageUploadService) {
+    public MediaController(@Lazy R2ImageUploadService imageUploadService) {
         this.imageUploadService = imageUploadService;
     }
 

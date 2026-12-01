@@ -5,6 +5,7 @@ import com.tox.tox.pets.model.dto.ImageUploadRequest;
 import com.tox.tox.pets.model.dto.ImageUploadTicket;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -22,6 +23,7 @@ import java.util.UUID;
  * 为指定大小和类型的宠物图片签发 R2 直传链接。
  */
 @Service
+@Lazy
 public class R2ImageUploadService {
 
     private static final long MAX_BYTES = 10 * 1024 * 1024;
